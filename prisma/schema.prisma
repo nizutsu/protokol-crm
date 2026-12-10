@@ -1,0 +1,243 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ЯДРО СИСТЕМЫ И ДОСТУПЫ (RBAC)
+// ==========================================
+
+model User {
+  id            String     @id @default(cuid())
+  email         String     @unique
+  name          String
+  role          Role       @default(USER)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Связи
+  tasks         Task[]     @relation("TaskAssignee")
+  events        Event[]    @relation("EventAttendees")
+  documents     Document[] @relation("DocumentAuthor")
+  leads         Lead[]     @relation("LeadAssignee")
+}
+
+enum Role {
+  ADMIN
+  PARTNER
+  LAWYER
+  USER
+}
+
+// ==========================================
+// КЛИЕНТСКИЙ КОНТУР И ЛИДЫ
+// ==========================================
+
+model Client {
+  id            String     @id @default(cuid())
+  name          String
+  inn           String?    @unique
+  kpp           String?
+  address       String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Связи
+  cases         Case[]
+  contracts     Contract[]
+  leads         Lead[]
+}
+
+model Lead {
+  id              String     @id @default(cuid())
+  title           String
+  status          LeadStatus @default(NEW)
+  potentialAmount Decimal?   @db.Decimal(12, 2)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  // Связи
+  clientId        String?
+  client          Client?    @relation(fields: [clientId], references: [id])
+  assigneeId      String?
+  assignee        User?      @relation("LeadAssignee", fields: [assigneeId], references: [id])
+}
+
+enum LeadStatus {
+  NEW
+  ANALYSIS
+  NEGOTIATION
+  CONVERTED
+  REJECTED
+}
+
+// ==========================================
+// СУДЕБНОЕ ПРОИЗВОДСТВО И ОПЕРАЦИИ
+// ==========================================
+
+model Case {
+  id            String     @id @default(cuid())
+  caseNumber    String     @unique
+  courtName     String
+  status        CaseStatus @default(ACTIVE)
+  scoutUrl      String?    // Ссылка на трекинг в Судебном Скауте
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Связи
+  clientId      String
+  client        Client     @relation(fields: [clientId], references: [id])
+  tasks         Task[]
+  events        Event[]
+  documents     Document[]
+  finances      FinancialRecord[]
+}
+
+enum CaseStatus {
+  ACTIVE
+  SUSPENDED
+  APPEAL
+  CLOSED
+}
+
+model Task {
+  id            String       @id @default(cuid())
+  title         String
+  description   String?      @db.Text
+  priority      TaskPriority @default(NORMAL)
+  status        TaskStatus   @default(TODO)
+  dueDate       DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  // Связи
+  caseId        String?
+  case          Case?        @relation(fields: [caseId], references: [id])
+  assigneeId    String
+  assignee      User         @relation("TaskAssignee", fields: [assigneeId], references: [id])
+}
+
+enum TaskPriority {
+  LOW
+  NORMAL
+  HIGH
+  CRITICAL
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  REVIEW
+  DONE
+}
+
+model Event {
+  id            String     @id @default(cuid())
+  title         String
+  date          DateTime
+  location      String?
+  type          EventType  @default(HEARING)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Связи
+  caseId        String?
+  case          Case?      @relation(fields: [caseId], references: [id])
+  attendees     User[]     @relation("EventAttendees")
+}
+
+enum EventType {
+  HEARING
+  MEETING
+  DEADLINE
+}
+
+// ==========================================
+// РЕЕСТР ДОКУМЕНТОВ (VAULT)
+// ==========================================
+
+model Document {
+  id            String     @id @default(cuid())
+  title         String
+  content       String     @db.Text // Raw Markdown
+  cryptoHash    String     @unique  // Криптографический хэш для контроля неизменности
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Связи
+  caseId        String?
+  case          Case?      @relation(fields: [caseId], references: [id])
+  authorId      String
+  author        User       @relation("DocumentAuthor", fields: [authorId], references: [id])
+}
+
+// ==========================================
+// ФИНАНСОВЫЙ ДВИЖОК И БИЛЛИНГ
+// ==========================================
+
+model FinancialRecord {
+  id            String        @id @default(cuid())
+  type          FinanceType
+  amount        Decimal       @db.Decimal(12, 2)
+  status        FinanceStatus @default(PENDING)
+  description   String
+  date          DateTime      @default(now())
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Связи
+  caseId        String
+  case          Case          @relation(fields: [caseId], references: [id])
+}
+
+enum FinanceType {
+  FEE         // Гонорар
+  EXPENSE     // Расход
+  DUTY        // Пошлина
+}
+
+enum FinanceStatus {
+  PENDING     // В ожидании
+  PAID        // Оплачено
+  OVERDUE     // Просрочено
+}
+
+model Contract {
+  id            String         @id @default(cuid())
+  number        String         @unique
+  date          DateTime
+  status        ContractStatus @default(DRAFT)
+  terms         String?        @db.Text
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  // Связи
+  clientId      String
+  client        Client         @relation(fields: [clientId], references: [id])
+}
+
+enum ContractStatus {
+  DRAFT
+  ACTIVE
+  TERMINATED
+  COMPLETED
+}
+
+// ==========================================
+// ДВИЖОК СЦЕНАРИЕВ (АВТОМАТИЗАЦИЯ)
+// ==========================================
+
+model Protocol {
+  id            String     @id @default(cuid())
+  title         String
+  isActive      Boolean    @default(false)
+  trigger       String     // Событие-триггер
+  condition     String?    // Опциональное условие
+  actions       Json       // Массив исполняемых действий в формате JSON
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+}
